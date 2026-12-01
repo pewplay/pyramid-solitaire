@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Pyramid Solitaire</title>
+  <link rel="stylesheet" href="style.css">
+  <style>:root { --bg: #17463a; --accent: #f0b429; }</style>
+</head>
+<body>
+  <main id="game-container">
+    <canvas id="game" aria-label="Pyramid Solitaire game area"></canvas>
+
+    <div class="topbar">
+      <button id="pause-btn" class="icon-btn" type="button" aria-label="Pause"></button>
+      <button id="mute-btn" class="icon-btn" type="button" aria-label="Mute"></button>
+    </div>
+
+    <!-- Menu / pausa / fine partita -->
+    <div id="overlay" class="overlay">
+      <div class="overlay-content">
+        <h1 id="overlay-title"></h1>
+        <p id="overlay-text"></p>
+        <div id="overlay-choices"></div>
+        <div id="overlay-buttons"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Percorsi SEMPRE relativi: il gioco viene pubblicato in /<nome-repo>/play/ -->
+  <script>window.PP_INFO = {"howToPlay": "Tap two uncovered cards that add up to 13 to remove them; tap a King to remove it on its own. Tap the deck to turn over a new card onto the waste pile, which you can pair with the pyramid. Clear all 28 pyramid cards to win.", "controls": [{"input": "Tap / Click", "action": "Select a card, then its partner"}, {"input": "Deck", "action": "Draw a card (Space)"}, {"input": "H", "action": "Show a hint"}, {"input": "Z", "action": "Undo the last move"}, {"input": "Esc / P", "action": "Pause"}], "tips": ["Work on the lower rows first: they uncover the most cards.", "Before drawing, check every possible pair on the table.", "Sometimes it is better to leave a pair for later if it frees a card you will need.", "On Hard there is only one pass, so think before turning each card."]};</script>
+  <script src="kit.js"></script>
+  <script src="art.js"></script>
+  <script src="cards.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

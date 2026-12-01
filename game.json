@@ -1,0 +1,68 @@
+{
+  "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
+  "title": "Pyramid Solitaire",
+  "description": "Pair cards that add up to 13 to clear a pyramid of 28 cards. Classic Pyramid solitaire with three difficulty levels, free in your browser.",
+  "about": "Pyramid Solitaire is a quick and clever patience game. Twenty-eight cards are dealt face up in a pyramid of seven rows, and your goal is to clear it completely by removing pairs of cards whose values add up to 13.\n\nAces count as 1, Jacks as 11, Queens as 12 and Kings as 13, so a King is removed on its own, a Queen pairs with an Ace, a Jack with a Two, and so on. You can only use cards that are not covered by other cards, plus the top card of the waste pile, which you fill by drawing from the deck.\n\nChoose how many times you can go through the deck: unlimited passes for a relaxed game, three passes for the classic rules, or a single pass for a real challenge. Clearing a whole row earns a bonus, and finishing the pyramid with passes to spare earns even more. Every deal has a number, so you can replay one you almost solved.",
+  "howToPlay": "Tap two uncovered cards that add up to 13 to remove them; tap a King to remove it on its own. Tap the deck to turn over a new card onto the waste pile, which you can pair with the pyramid. Clear all 28 pyramid cards to win.",
+  "controls": [
+    {
+      "input": "Tap / Click",
+      "action": "Select a card, then its partner"
+    },
+    {
+      "input": "Deck",
+      "action": "Draw a card (Space)"
+    },
+    {
+      "input": "H",
+      "action": "Show a hint"
+    },
+    {
+      "input": "Z",
+      "action": "Undo the last move"
+    },
+    {
+      "input": "Esc / P",
+      "action": "Pause"
+    }
+  ],
+  "tips": [
+    "Work on the lower rows first: they uncover the most cards.",
+    "Before drawing, check every possible pair on the table.",
+    "Sometimes it is better to leave a pair for later if it frees a card you will need.",
+    "On Hard there is only one pass, so think before turning each card."
+  ],
+  "faq": [
+    {
+      "question": "Is Pyramid Solitaire free to play?",
+      "answer": "Yes. It is free and runs in your browser with no download or sign-up."
+    },
+    {
+      "question": "Which cards pair together?",
+      "answer": "Any two cards that add up to 13: Ace and Queen, Two and Jack, Three and Ten, Four and Nine, Five and Eight, Six and Seven. Kings are worth 13 and are removed alone."
+    },
+    {
+      "question": "Can every deal be solved?",
+      "answer": "No. Pyramid depends on the order of the cards and many deals cannot be cleared, especially with one pass. The relaxed level makes most games winnable."
+    }
+  ],
+  "category": "Card",
+  "tags": [
+    "pyramid solitaire",
+    "solitaire",
+    "cards",
+    "patience",
+    "13"
+  ],
+  "author": "PewPlay",
+  "playMode": "SinglePlayer",
+  "orientation": "any",
+  "cover": "cover.jpg",
+  "screenshots": [
+    "screenshots/1.jpg",
+    "screenshots/2.jpg",
+    "screenshots/3.jpg"
+  ],
+  "added": "2026-12-01",
+  "draft": false
+}
