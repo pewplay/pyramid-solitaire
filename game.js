@@ -1,308 +1,881 @@
 // ================================================================
-//  PYRAMID SOLITAIRE — PewPlay
-//  @bg #17463a
-//  @accent #f0b429
-//  @files art.js cards.js
-//  Piramide di 28 carte: togli coppie che fanno 13 (il Re da solo).
-//  Tre livelli di difficoltà (giri del mazzo), suggerimenti, annulla.
+//  PYRAMID SOLITAIRE — PewPlay (originale PewPlay, revisionato 15/12/2026)
+//  Mantenuti: piramide di 28 carte in 7 righe, coppie che fanno 13
+//  (Re da solo), livelli Relaxed/Classic/Hard (giri del mazzo
+//  illimitati/3/1), punteggio originale (coppia 10, Re 5, riga
+//  liberata 25 x (7-riga), vittoria 500 + 100 per giro risparmiato),
+//  mano numerata con seme (stesso numero = stessa mano), undo
+//  illimitato anche di pescate e rigiri, carte da codice (cards.js
+//  invariato), chiavi vecchie pyramid-solitaire:level/played/stats/
+//  muted con gli stessi formati.
+//  Nuovi: guscio pp-start/pp-panel, tema chiaro/scuro, Continue con
+//  salvataggio automatico, rigioca mano per numero dalla schermata
+//  iniziale, Hint che preferisce la coppia che scopre più carte,
+//  fine partita appena nessuna coppia è più possibile (prima, con
+//  giri illimitati, si rigirava il mazzo per sempre), tastiera
+//  completa, mosse invalide spiegate, pausa vera.
 // ================================================================
 (function () {
   'use strict';
-  const { clamp, sfx, store, lerp, easeInOut } = PP;
-  const A = PP.art, C = window.Cards;
+  var C = window.Cards;
+  var $ = function (id) { return document.getElementById(id); };
+  var canvas = $('game'), ctx = canvas.getContext('2d');
+  var startEl = $('start'), overlayEl = $('overlay'), hudEl = $('hud'),
+      cornerEl = $('corner'), barEl = $('bar'), msgEl = $('msg'), srEl = $('sr-status');
+  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  const GAME_ID = 'pyramid-solitaire';
-  const LEVELS = [
+  var LEVELS = [
     { label: 'Relaxed', desc: 'Unlimited passes through the deck', passes: Infinity },
     { label: 'Classic', desc: 'Three passes through the deck', passes: 3 },
-    { label: 'Hard', desc: 'One pass, no second chances', passes: 1 },
+    { label: 'Hard', desc: 'One pass, no second chances', passes: 1 }
   ];
-  const FELT = '#1d5a45';
+  var BACK = '#8f1d2c';
 
-  let level = 1;
-  let pyr, stock, waste, passes, score, time, won, over, history, sel, hint, flying, gameNo;
-  let geo = {};
-  let btns = {};
+  // ── salvataggi (prefisso gioco; vecchie chiavi intatte) ──
+  var store = {
+    get: function (k, fb) {
+      try { var v = localStorage.getItem('pyramid-solitaire:' + k); return v === null ? fb : JSON.parse(v); }
+      catch (e) { return fb; }
+    },
+    set: function (k, v) { try { localStorage.setItem('pyramid-solitaire:' + k, JSON.stringify(v)); } catch (e) { /* pieno */ } },
+    del: function (k) { try { localStorage.removeItem('pyramid-solitaire:' + k); } catch (e) { /* ok */ } }
+  };
+  var muted = !!store.get('muted', false);
 
-  // ── PARTITA ─────────────────────────────────────
-  function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  // ── audio da codice ──
+  var ac = null;
+  function tone(freq, dur, type, vol, slideTo) {
+    if (muted) return;
+    try {
+      if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+      if (ac.state === 'suspended') ac.resume();
+      var o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+      o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+      g.gain.setValueAtTime(vol || 0.08, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + dur);
+    } catch (e) { /* niente audio */ }
+  }
+  function winSound() { [523, 659, 784, 1047].forEach(function (f, i) { setTimeout(function () { tone(f, 0.22, 'triangle', 0.1); }, i * 120); }); }
+
+  // ── stato ──
+  var level = 1;
+  var pyr, stock, waste, passes, score, time, history, sel, hintMark, flying, particles, floats, gameNo;
+  var state = 'menu'; // menu | playing | paused | over
+  var overKind = null; // win | lose
+  var geo = { cw: 60, ch: 84, gap: 4, step: 40, x0: 8, y0: 70, pw: 400, ph: 320, wide: true, stock: { x: 0, y: 0 }, waste: { x: 0, y: 0 } };
+  var W = 0, H = 0;
+  var msgTimer = 0, cursorIdx = 0, kbActive = false;
+  var suppressSave = false, loseAt = 0;
+
+  var SUITS = ['spades', 'hearts', 'diamonds', 'clubs'];
+  var RANKS = ['', 'Ace', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'Jack', 'Queen', 'King'];
+  var cardName = function (c) { return RANKS[c.r] + ' of ' + SUITS[c.s]; };
+  var fmt = function (s) { return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
+  var clamp = function (v, a, b) { return Math.max(a, Math.min(b, v)); };
+
+  // ── mano numerata (seme originale: stesso numero, stessa mano) ──
+  function rng(seed) {
+    var s = seed >>> 0;
+    return function () {
+      s = (s + 0x6D2B79F5) >>> 0;
+      var t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
   function deal(n) {
     gameNo = n;
-    const r = rng(n * 2654435761);
-    const deck = [];
-    for (let s = 0; s < 4; s++) for (let k = 1; k <= 13; k++) deck.push({ r: k, s });
-    for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
-    pyr = [];
-    let k = 0;
-    for (let row = 0; row < 7; row++) { pyr.push([]); for (let i = 0; i <= row; i++) pyr[row].push(deck[k++]); }
+    var r = rng(n * 2654435761), deck = [], s, k;
+    for (s = 0; s < 4; s++) for (k = 1; k <= 13; k++) deck.push({ r: k, s: s });
+    for (var i = deck.length - 1; i > 0; i--) {
+      var j = Math.floor(r() * (i + 1)), t = deck[i]; deck[i] = deck[j]; deck[j] = t;
+    }
+    pyr = []; k = 0;
+    for (var row = 0; row < 7; row++) {
+      pyr.push([]);
+      for (var q = 0; q <= row; q++) pyr[row].push(deck[k++]);
+    }
     stock = deck.slice(k);
     waste = [];
   }
-  function start(n) {
-    deal(n || PP.randInt(1, 99999));
-    passes = 1; score = 0; time = 0; won = false; over = false;
-    history = []; sel = null; hint = null; flying = [];
-    store.set('played', store.get('played', 0) + 1);
-  }
 
-  const free = (r, i) => pyr[r][i] && (r === 6 || (!pyr[r + 1][i] && !pyr[r + 1][i + 1]));
-  const cardAt = s => (s.t === 'pyr' ? pyr[s.r][s.i] : waste[waste.length - 1]);
-  const left = () => pyr.reduce((n, row) => n + row.filter(Boolean).length, 0);
+  // ── regole (originali) ──
+  var free = function (r, i) { return pyr[r][i] && (r === 6 || (!pyr[r + 1][i] && !pyr[r + 1][i + 1])); };
+  var cardAt = function (s) { return s.t === 'pyr' ? pyr[s.r][s.i] : waste[waste.length - 1]; };
+  var left = function () { return pyr.reduce(function (n, row) { return n + row.filter(Boolean).length; }, 0); };
+  var same = function (a, b) { return a && b && a.t === b.t && a.r === b.r && a.i === b.i; };
   function availables() {
-    const out = [];
-    for (let r = 0; r < 7; r++) for (let i = 0; i <= r; i++) if (free(r, i)) out.push({ t: 'pyr', r, i });
+    var out = [];
+    for (var r = 0; r < 7; r++) for (var i = 0; i <= r; i++) if (free(r, i)) out.push({ t: 'pyr', r: r, i: i });
     if (waste.length) out.push({ t: 'waste' });
     return out;
   }
-  function findPair() {
-    const av = availables();
-    for (const a of av) if (cardAt(a).r === 13) return [a];
-    for (let x = 0; x < av.length; x++) for (let y = x + 1; y < av.length; y++) if (cardAt(av[x]).r + cardAt(av[y]).r === 13) return [av[x], av[y]];
-    return null;
+  function allPairs() {
+    var av = availables(), out = [], x, y;
+    for (x = 0; x < av.length; x++) if (cardAt(av[x]).r === 13) out.push([av[x]]);
+    for (x = 0; x < av.length; x++) for (y = x + 1; y < av.length; y++) {
+      if (cardAt(av[x]).r + cardAt(av[y]).r === 13) out.push([av[x], av[y]]);
+    }
+    return out;
   }
-  const canRecycle = () => !stock.length && waste.length && passes < LEVELS[level].passes;
+  // quante carte si scoprono togliendo questa (genitori liberati)
+  function uncovers(s) {
+    if (s.t !== 'pyr' || s.r === 0) return 0;
+    var n = 0;
+    [[s.r - 1, s.i - 1], [s.r - 1, s.i]].forEach(function (p) {
+      var pr = p[0], pi = p[1];
+      if (pi < 0 || pi > pr || !pyr[pr][pi]) return;
+      var sib = pi === s.i ? pyr[s.r][pi + 1] : pyr[s.r][pi];
+      if (!sib) n++;
+    });
+    return n;
+  }
+  function pairScore(m) {
+    var sc = 0;
+    m.forEach(function (s) {
+      sc += uncovers(s) * 10 + (s.t === 'pyr' ? 3 : 0);
+      if (m.length === 1) sc += s.t === 'pyr' ? 2 : -5; // il Re in piramide scopre, quello negli scarti può aspettare
+    });
+    return sc;
+  }
+  function bestPair() {
+    var pr = allPairs();
+    if (!pr.length) return null;
+    pr.sort(function (a, b) { return pairScore(b) - pairScore(a); });
+    return pr[0];
+  }
+  var canRecycle = function () { return !stock.length && waste.length && passes < LEVELS[level].passes; };
 
-  function snapshot() { return { pyr: pyr.map(r => r.slice()), stock: stock.slice(), waste: waste.slice(), passes, score }; }
-  function undo() {
-    const s = history.pop(); if (!s || won) return;
-    ({ pyr, stock, waste, passes, score } = s);
-    sel = null; hint = null; flying = []; over = false;
-    sfx.tone(420, 0.08, 'sine', 0.08, 300);
+  // Nessuna rimozione sarà mai più possibile? Le uniche carte che
+  // cambiano sono la cima degli scarti: si controllano le coppie
+  // attuali, i partner futuri nel mazzo (compresi i Re) e, se resta
+  // un rigiro, le carte sepolte negli scarti.
+  function deadEnd() {
+    if (left() === 0) return false;
+    if (allPairs().length) return false;
+    var freePyr = availables().filter(function (s) { return s.t === 'pyr'; });
+    var future = stock.slice();
+    if (passes < LEVELS[level].passes) future = future.concat(waste.slice(0, -1));
+    for (var k = 0; k < future.length; k++) {
+      if (future[k].r === 13) return false;
+      for (var q = 0; q < freePyr.length; q++) {
+        if (cardAt(freePyr[q]).r + future[k].r === 13) return false;
+      }
+    }
+    return true;
+  }
+
+  function snapshot() {
+    return {
+      pyr: pyr.map(function (r) { return r.slice(); }),
+      stock: stock.slice(), waste: waste.slice(), passes: passes, score: score
+    };
+  }
+
+  function freshGame(newLevel, n, countPlayed) {
+    level = newLevel;
+    store.set('level', level);
+    deal(n || (1 + Math.floor(Math.random() * 99999)));
+    passes = 1; score = 0; time = 0;
+    history = []; sel = null; hintMark = null; flying = []; particles = []; floats = [];
+    overKind = null; loseAt = 0;
+    if (countPlayed) store.set('played', store.get('played', 0) + 1);
+    enterGame();
+    save();
+    announce(LEVELS[level].label + ', deal ' + gameNo + '. 28 cards in the pyramid, ' +
+      stock.length + ' in the deck. ' + allPairs().length + ' moves available.');
+    checkEnd();
+  }
+  function enterGame() {
+    state = 'playing';
+    startEl.classList.add('hidden'); overlayEl.classList.add('hidden');
+    hudEl.classList.remove('hidden'); cornerEl.classList.remove('hidden'); barEl.classList.remove('hidden');
+    cursorIdx = 0; kbActive = false;
+    layout(); updateHud();
+  }
+
+  // ── salvataggio automatico / Continue ──
+  var pack = function (c) { return c ? [c.r, c.s] : null; };
+  var packPile = function (p) { return p.map(pack); };
+  function packSnap(s) {
+    return {
+      pyr: s.pyr.map(packPile), stock: packPile(s.stock), waste: packPile(s.waste),
+      passes: s.passes, score: s.score
+    };
+  }
+  function save() {
+    if (suppressSave || !pyr || state === 'menu' || overKind) return;
+    store.set('save', {
+      level: level, gameNo: gameNo, passes: passes, score: score,
+      time: Math.floor(time),
+      pyr: pyr.map(packPile), stock: packPile(stock), waste: packPile(waste),
+      history: history.slice(-300).map(packSnap)
+    });
+  }
+  function loadSave() {
+    var sv = store.get('save', null);
+    if (!sv || !sv.pyr || sv.pyr.length !== 7 || !sv.stock || !sv.waste) return null;
+    return sv;
+  }
+  function continueGame() {
+    var sv = loadSave(); if (!sv) return;
+    var un = function (a) { return a ? { r: a[0], s: a[1] } : null; };
+    var unPile = function (p) { return p.map(un); };
+    var unSnap = function (s) {
+      return { pyr: s.pyr.map(unPile), stock: unPile(s.stock), waste: unPile(s.waste), passes: s.passes, score: s.score };
+    };
+    level = clamp(sv.level || 0, 0, 2); gameNo = sv.gameNo || 1;
+    passes = sv.passes || 1; score = sv.score || 0; time = sv.time || 0;
+    pyr = sv.pyr.map(unPile); stock = unPile(sv.stock); waste = unPile(sv.waste);
+    history = (sv.history || []).map(unSnap);
+    sel = null; hintMark = null; flying = []; particles = []; floats = [];
+    overKind = null; loseAt = 0;
+    enterGame();
+    save();
+    announce('Continued ' + LEVELS[level].label + ', deal ' + gameNo + ': ' + left() +
+      ' cards left, ' + score + ' points.');
+    checkEnd();
+  }
+
+  function afterMove(verb) {
+    hintMark = null;
+    updateHud(); save();
+    if (left() === 0) { win(); return; }
+    announce(verb + ' ' + left() + ' cards left, ' + score + ' points.');
+    checkEnd();
+  }
+  function checkEnd() {
+    if (state === 'playing' && !overKind && deadEnd()) loseAt = performance.now() + (reduced ? 60 : 750);
   }
 
   function remove(list) {
     history.push(snapshot());
-    for (const s of list) {
-      const card = cardAt(s), p = posOf(s);
-      flying.push({ card, x: p.x, y: p.y, tx: geo.discard.x, ty: geo.discard.y, t: 0, rot: (Math.random() - 0.5) * 0.6 });
+    var names = list.map(function (s) { return cardName(cardAt(s)); });
+    list.forEach(function (s) {
+      var card = cardAt(s), p = posOf(s);
+      if (!reduced) flying.push({
+        card: card, x: p.x, y: p.y, tx: W + geo.cw, ty: -geo.ch, t: 0,
+        rot: (Math.random() - 0.5) * 0.6
+      });
       if (s.t === 'pyr') pyr[s.r][s.i] = null; else waste.pop();
-    }
-    const gain = list.length === 1 ? 5 : 10;
+    });
+    var gain = list.length === 1 ? 5 : 10;
     score += gain;
-    // riga liberata: bonus
-    for (let r = 0; r < 7; r++) if (list.some(s => s.t === 'pyr' && s.r === r) && pyr[r].every(c => !c)) { score += 25 * (7 - r); PP.floatText(`Row cleared +${25 * (7 - r)}`, PP.W / 2, geo.y0 + r * geo.step + geo.ch / 2, '#ffe08a', 18); }
-    const p = posOf(list[0]);
-    PP.floatText(`+${gain}`, p.x + geo.cw / 2, p.y, '#fff', 18);
-    sfx.tone(660, 0.06, 'triangle', 0.1); setTimeout(() => sfx.tone(880, 0.07, 'triangle', 0.08), 60);
-    sel = null; hint = null;
-    if (left() === 0) win();
+    var rowBonus = 0;
+    for (var r = 0; r < 7; r++) {
+      var touched = list.some(function (s) { return s.t === 'pyr' && s.r === r; });
+      if (touched && pyr[r].every(function (c) { return !c; })) {
+        rowBonus += 25 * (7 - r);
+        if (!reduced) floats.push({
+          text: 'Row cleared +' + 25 * (7 - r), x: W / 2,
+          y: geo.y0 + r * geo.step + geo.ch / 2, t: 0, col: '#ffe08a'
+        });
+      }
+    }
+    score += rowBonus;
+    var p0 = posOf(list[0]);
+    if (!reduced) floats.push({ text: '+' + gain, x: p0.x + geo.cw / 2, y: p0.y, t: 0, col: '#ffffff' });
+    tone(660, 0.06, 'triangle', 0.1);
+    setTimeout(function () { tone(880, 0.07, 'triangle', 0.08); }, 60);
+    sel = null;
+    afterMove('Removed ' + names.join(' and ') + ' for ' + (gain + rowBonus) + ' points.');
   }
 
   function draw1() {
+    if (state !== 'playing' || overKind) return false;
     if (stock.length) {
       history.push(snapshot());
-      const card = stock.pop();
+      var card = stock.pop();
       waste.push(card);
-      flying.push({ card, x: geo.stock.x, y: geo.stock.y, tx: geo.waste.x, ty: geo.waste.y, t: 0, flip: true, toWaste: true });
-      sfx.tone(320, 0.04, 'triangle', 0.07);
-    } else if (canRecycle()) {
+      if (!reduced) flying.push({
+        card: card, x: geo.stock.x, y: geo.stock.y, tx: geo.waste.x, ty: geo.waste.y,
+        t: 0, flip: true, toWaste: true
+      });
+      tone(320, 0.04, 'triangle', 0.07);
+      sel = null;
+      afterMove('Drew ' + cardName(card) + '. ' + stock.length + ' left in the deck.');
+      return true;
+    }
+    if (canRecycle()) {
       history.push(snapshot());
       stock = waste.reverse(); waste = []; passes++;
-      sfx.noise(0.12, 0.08, 2000);
-    } else { sfx.tone(160, 0.08, 'square', 0.05); return; }
-    sel = null; hint = null;
+      tone(420, 0.09, 'triangle', 0.07, 640);
+      sel = null;
+      var passTxt = LEVELS[level].passes === Infinity
+        ? 'Pass ' + passes + ', unlimited passes.'
+        : 'Pass ' + passes + ' of ' + LEVELS[level].passes + '.';
+      showMsg('Deck redealt. ' + passTxt);
+      afterMove('Redealt the deck. ' + passTxt);
+      return true;
+    }
+    tone(160, 0.08, 'square', 0.05);
+    showMsg(LEVELS[level].passes === 1
+      ? 'The deck is empty and Hard allows one pass only.'
+      : 'The deck is empty and all ' + LEVELS[level].passes + ' passes are used.');
+    return false;
   }
 
-  function stuck() { return !stock.length && !canRecycle() && !findPair(); }
+  function undo() {
+    if (state !== 'playing' && state !== 'over') return;
+    if (overKind === 'win') { showMsg('The pyramid is cleared — start a new deal.'); return; }
+    var s = history.pop();
+    if (!s) { showMsg('Nothing to undo yet.'); return; }
+    pyr = s.pyr; stock = s.stock; waste = s.waste; passes = s.passes; score = s.score;
+    sel = null; hintMark = null; flying = []; overKind = null; loseAt = 0;
+    if (state === 'over') enterGame();
+    tone(420, 0.08, 'sine', 0.08, 300);
+    updateHud(); save();
+    announce('Move undone. ' + left() + ' cards left, ' + score + ' points, ' +
+      stock.length + ' in the deck.');
+  }
 
   function win() {
-    won = true;
-    const bonus = 500 + (LEVELS[level].passes === Infinity ? 0 : (LEVELS[level].passes - passes) * 100);
+    overKind = 'win'; state = 'over';
+    var bonus = 500 + (LEVELS[level].passes === Infinity ? 0 : (LEVELS[level].passes - passes) * 100);
     score += bonus;
-    const st = store.get('stats', {});
-    const k = 'l' + level, cur = st[k] || { wins: 0, best: 0 };
-    const rec = score > cur.best;
-    cur.wins++; cur.best = Math.max(cur.best, score); st[k] = cur; store.set('stats', st);
-    sfx.win();
-    PP.burst(PP.W / 2, PP.H * 0.35, ['#f0b429', '#fff', '#ff6b6b', '#5ec8ff'], 80, 480, 5, 1.6, 300);
-    PP.game.overDelay = 1400;
-    PP.result({ title: 'Pyramid cleared!', score, record: rec, best: cur.best, stats: [{ label: 'Time', value: fmt(time) }, { label: 'Wins', value: cur.wins }], buttons: sameDeal() });
+    var st = store.get('stats', {});
+    var k = 'l' + level, cur = st[k] || { wins: 0, best: 0 };
+    var rec = score > cur.best;
+    cur.wins++; cur.best = Math.max(cur.best, score); st[k] = cur;
+    store.set('stats', st);
+    store.del('save');
+    winSound(); burst();
+    updateHud();
+    setTimeout(function () {
+      showPanel(rec && cur.wins > 1 ? 'New best score!' : 'Pyramid cleared!',
+        'Pyramid Solitaire',
+        'Score: ' + score + ' points (clearing bonus +' + bonus + ').\n' +
+        LEVELS[level].label + ' · Deal #' + gameNo + ' · Time ' + fmt(time) +
+        ' · Wins ' + cur.wins + ' · Best ' + cur.best,
+        'New deal', function () { freshGame(level, null, true); },
+        'Same deal', function () { freshGame(level, gameNo, true); },
+        null, null);
+    }, reduced ? 60 : 1100);
+    announce('Pyramid cleared! Score ' + score + ' points.');
   }
   function lose() {
-    over = true;
-    const st = store.get('stats', {});
-    const cur = st['l' + level] || { wins: 0, best: 0 };
-    PP.game.overDelay = 900;
-    PP.result({ title: 'No more moves', score, best: cur.best, stats: [{ label: 'Cards left', value: left() }, { label: 'Time', value: fmt(time) }], buttons: sameDeal() });
+    if (overKind) return;
+    overKind = 'lose'; state = 'over'; loseAt = 0;
+    store.del('save');
+    var cur = (store.get('stats', {})['l' + level]) || { wins: 0, best: 0 };
+    tone(330, 0.25, 'triangle', 0.08, 220);
+    updateHud();
+    setTimeout(function () {
+      showPanel('No more moves', 'Pyramid Solitaire',
+        'No pair adding up to 13 can be made any more, even by drawing' +
+        (LEVELS[level].passes === Infinity ? ' or redealing.' : ' through the remaining passes.') + '\n' +
+        left() + ' cards left · Score ' + score + ' · ' + LEVELS[level].label +
+        ' · Deal #' + gameNo + ' · Time ' + fmt(time) +
+        (cur.best ? ' · Best ' + cur.best : ''),
+        'New deal', function () { freshGame(level, null, true); },
+        'Same deal', function () { freshGame(level, gameNo, true); },
+        history.length ? 'Undo move' : null, function () { undo(); });
+    }, reduced ? 60 : 500);
+    announce('No more moves. ' + left() + ' cards left, score ' + score + '.');
   }
-  const sameDeal = () => [{ label: 'Same deal', onClick: () => { PP.hideMenu(); PP.state = 'playing'; PP.clearFx(); start(gameNo); } }];
-  const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function burst() {
+    if (reduced) return;
+    for (var i = 0; i < 80; i++) particles.push({
+      x: W / 2, y: H * 0.35, vx: (Math.random() - 0.5) * 560, vy: -Math.random() * 460 - 60,
+      life: 1.3 + Math.random(), col: ['#f0b429', '#ffffff', '#ff6b6b', '#5ec8ff'][i % 4]
+    });
+  }
 
-  // ── GEOMETRIA ───────────────────────────────────
-  function layout() {
-    const W = PP.W, H = PP.H, top = 58, pad = 12;
-    const wide = W / H > 1.25;
-    const ov = wide ? 0.44 : 0.5;
-    let cw;
-    if (wide) cw = Math.min((W - pad * 2) / (7 * 1.06 + 2.6), (H - top - pad) / (1.4 * (1 + 6 * ov) + 0.1), 112);
-    else cw = Math.min((W - pad * 2) / (7 * 1.05), (H - top - pad - 70) / (1.4 * 5.6), 104);
-    const ch = cw * 1.4, gap = cw * (wide ? 0.06 : 0.05), step = ch * ov;
-    const pw = 7 * cw + 6 * gap, ph = ch + 6 * step;
-    let x0, y0, stockP, wasteP;
-    if (wide) {
-      const total = pw + cw * 2.6;
-      const sx = (W - total) / 2;
-      x0 = sx + cw * 2.6; y0 = top + Math.max(0, (H - top - pad - ph) / 2);
-      stockP = { x: sx, y: y0 + ch * 0.1 }; wasteP = { x: sx, y: y0 + ch * 1.4 };
+  function showHint() {
+    if (state !== 'playing' || overKind) return;
+    var pair = bestPair();
+    if (pair) {
+      hintMark = { pair: pair, until: performance.now() + 4500 };
+      var text;
+      if (pair.length === 1) {
+        text = 'Hint: remove the ' + cardName(cardAt(pair[0])) +
+          (pair[0].t === 'pyr' ? ' — Kings go on their own.' : ' from the waste — Kings go on their own.');
+      } else {
+        var un = pair.reduce(function (n, s) { return n + uncovers(s); }, 0);
+        text = 'Hint: pair the ' + cardName(cardAt(pair[0])) + ' with the ' +
+          cardName(cardAt(pair[1])) + ' — they make 13' +
+          (un ? ' and uncover ' + un + (un === 1 ? ' card.' : ' cards.') : '.');
+      }
+      showMsg(text); announce(text);
+    } else if (stock.length || canRecycle()) {
+      hintMark = { draw: true, until: performance.now() + 4500 };
+      var t2 = stock.length
+        ? 'Hint: no pair right now. Draw from the deck (' + stock.length + ' left).'
+        : 'Hint: no pair right now. Redeal the deck for another pass.';
+      showMsg(t2); announce(t2);
     } else {
-      x0 = (W - pw) / 2; y0 = top + Math.max(0, (H - top - pad - ph - ch * 1.35) / 2);
-      const by = y0 + ph + ch * 0.3;
-      stockP = { x: W / 2 - cw - gap * 3, y: by }; wasteP = { x: W / 2 + gap * 3, y: by };
+      showMsg('Hint: no moves left.');
+      announce('Hint: no moves left.');
     }
-    geo = { cw, ch, gap, step, x0, y0, pw, ph, stock: stockP, waste: wasteP, wide, discard: { x: W + cw, y: -ch } };
+    tone(880, 0.07, 'sine', 0.06);
+  }
+
+  // ── geometria (originale, con spazio per HUD e barra azioni) ──
+  function layout() {
+    var topPad = 64, bottomPad = 86, pad = 12;
+    var wide = W / H > 1.25;
+    var ov = wide ? 0.44 : 0.5;
+    var cw;
+    if (wide) cw = Math.min((W - pad * 2) / (7 * 1.06 + 2.6), (H - topPad - bottomPad) / (1.4 * (1 + 6 * ov) + 0.35), 112);
+    else cw = Math.min((W - pad * 2) / (7 * 1.05), (H - topPad - bottomPad) / (1.4 * (1 + 6 * ov) + 1.4 * 1.5), 104);
+    cw = Math.max(30, cw);
+    var ch = cw * 1.4, gap = cw * (wide ? 0.06 : 0.05), step = ch * ov;
+    var pw = 7 * cw + 6 * gap, ph = ch + 6 * step;
+    var x0, y0, stockP, wasteP;
+    if (wide) {
+      var total = pw + cw * 2.6;
+      var sx = (W - total) / 2;
+      x0 = sx + cw * 2.6;
+      y0 = topPad + Math.max(0, (H - topPad - bottomPad - ph) / 2);
+      stockP = { x: sx, y: y0 + ch * 0.1 };
+      wasteP = { x: sx, y: y0 + ch * 1.4 };
+    } else {
+      x0 = (W - pw) / 2;
+      y0 = topPad + Math.max(0, (H - topPad - bottomPad - ph - ch * 1.5) / 2);
+      var by = y0 + ph + ch * 0.32;
+      stockP = { x: W / 2 - cw - gap * 3, y: by };
+      wasteP = { x: W / 2 + gap * 3, y: by };
+    }
+    geo = { cw: cw, ch: ch, gap: gap, step: step, x0: x0, y0: y0, pw: pw, ph: ph, wide: wide, stock: stockP, waste: wasteP };
   }
   function posOf(s) {
     if (s.t === 'waste') return geo.waste;
-    const { cw, gap, step, x0, y0 } = geo;
-    return { x: x0 + (6 - s.r) * (cw + gap) / 2 + s.i * (cw + gap), y: y0 + s.r * step };
+    return {
+      x: geo.x0 + (6 - s.r) * (geo.cw + geo.gap) / 2 + s.i * (geo.cw + geo.gap),
+      y: geo.y0 + s.r * geo.step
+    };
   }
-  const same = (a, b) => a && b && a.t === b.t && a.r === b.r && a.i === b.i;
-
-  // ── DISEGNO ─────────────────────────────────────
-  function drawTable(ctx, W, H) {
-    A.table(ctx, W, H, FELT);
-    // piramide incisa nel panno, come un'impronta
-    if (geo.cw) {
-      ctx.save();
-      ctx.globalAlpha = 0.09; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
-      const cx = geo.x0 + geo.pw / 2;
-      ctx.beginPath(); ctx.moveTo(cx, geo.y0 - geo.ch * 0.25); ctx.lineTo(geo.x0 - geo.cw * 0.3, geo.y0 + geo.ph + geo.ch * 0.15); ctx.lineTo(geo.x0 + geo.pw + geo.cw * 0.3, geo.y0 + geo.ph + geo.ch * 0.15); ctx.closePath(); ctx.stroke();
-      ctx.restore();
-    }
-  }
-
-  function draw(ctx, W, H) {
+  function resize() {
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     layout();
-    drawTable(ctx, W, H);
-    if (!pyr) { A.grain(ctx, W, H, 0.05); return; }
-    const { cw, ch } = geo;
-    const now = PP.time;
-    const playing = PP.state === 'playing' && !won && !over;
-    const hl = s => (same(sel, s) ? 'sel' : hint && hint.some(h => same(h, s)) && Math.sin(now * 8) > -0.3 ? 'hint' : null);
-    // piramide
-    for (let r = 0; r < 7; r++) for (let i = 0; i <= r; i++) {
-      const c = pyr[r][i]; if (!c) continue;
-      const p = posOf({ t: 'pyr', r, i });
-      const isFree = free(r, i);
-      const s = { t: 'pyr', r, i };
-      const lift = same(sel, s) ? -4 : 0;
-      C.face(ctx, p.x, p.y + lift, cw, ch, c, hl(s), playing && !isFree ? 0.12 : 0);
+  }
+  window.addEventListener('resize', resize);
+
+  // ── disegno ──
+  function outline(x, y, w, h, col, dash) {
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(x - 3, y - 3, w + 6, h + 6, geo.cw * 0.11);
+    ctx.lineWidth = 3; ctx.strokeStyle = col;
+    if (dash) ctx.setLineDash([7, 5]);
+    ctx.stroke(); ctx.restore();
+  }
+  function label(text, x, y) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,.72)';
+    ctx.font = '700 ' + Math.max(10, geo.cw * 0.15) + 'px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, x, y);
+    ctx.restore();
+  }
+  function draw() {
+    var light = document.documentElement.getAttribute('data-theme') === 'light';
+    var g = ctx.createRadialGradient(W / 2, H * 0.38, 20, W / 2, H / 2, Math.max(W, H) * 0.85);
+    if (light) { g.addColorStop(0, '#2f8a68'); g.addColorStop(1, '#1d5a45'); }
+    else { g.addColorStop(0, '#1d5a45'); g.addColorStop(1, '#0f3329'); }
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    if (!pyr) return;
+    layout();
+    var cw = geo.cw, ch = geo.ch;
+    // piramide incisa nel panno, come un'impronta
+    ctx.save();
+    ctx.globalAlpha = 0.1; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+    var cx = geo.x0 + geo.pw / 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, geo.y0 - ch * 0.25);
+    ctx.lineTo(geo.x0 - cw * 0.3, geo.y0 + geo.ph + ch * 0.15);
+    ctx.lineTo(geo.x0 + geo.pw + cw * 0.3, geo.y0 + geo.ph + ch * 0.15);
+    ctx.closePath(); ctx.stroke();
+    ctx.restore();
+
+    var playing = state === 'playing' && !overKind;
+    var now = performance.now();
+    var hintPair = hintMark && hintMark.pair && now < hintMark.until ? hintMark.pair : null;
+    var hl = function (s) {
+      if (same(sel, s)) return 'sel';
+      if (hintPair && hintPair.some(function (h) { return same(h, s); })) return 'hint';
+      return null;
+    };
+    var r, i, k;
+    for (r = 0; r < 7; r++) for (i = 0; i <= r; i++) {
+      var c = pyr[r][i]; if (!c) continue;
+      var s = { t: 'pyr', r: r, i: i };
+      var p = posOf(s);
+      C.face(ctx, p.x, p.y + (same(sel, s) ? -4 : 0), cw, ch, c, hl(s),
+        playing && !free(r, i) ? 0.12 : 0);
     }
     // mazzo
-    const sp = geo.stock;
+    var sp = geo.stock;
     if (stock.length) {
-      const n = Math.min(4, Math.ceil(stock.length / 6));
-      for (let k = n - 1; k >= 0; k--) C.back(ctx, sp.x - k * 1.5, sp.y - k * 1.5, cw, ch, '#8f1d2c');
-      label(ctx, `${stock.length}`, sp.x + cw / 2, sp.y + ch + 12);
+      var n = Math.min(4, Math.ceil(stock.length / 6));
+      for (k = n - 1; k >= 0; k--) C.back(ctx, sp.x - k * 1.5, sp.y - k * 1.5, cw, ch, BACK);
+      label(stock.length + ' in deck', sp.x + cw / 2, sp.y + ch + 13);
     } else {
       C.slot(ctx, sp.x, sp.y, cw, ch, canRecycle() ? '↻' : '');
-      label(ctx, canRecycle() ? 'Tap to redeal' : 'Empty', sp.x + cw / 2, sp.y + ch + 12);
+      label(canRecycle() ? 'Tap to redeal' : 'Deck empty', sp.x + cw / 2, sp.y + ch + 13);
     }
+    if (hintMark && hintMark.draw && now < hintMark.until) outline(sp.x, sp.y, cw, ch, '#2fd47a');
     // scarti
-    const wp = geo.waste;
-    const flyingWaste = flying.filter(f => f.toWaste).length;
-    const shown = waste.length - flyingWaste;
+    var wp = geo.waste;
+    var flyingWaste = flying.filter(function (f) { return f.toWaste; }).length;
+    var shown = waste.length - flyingWaste;
     if (shown > 0) {
       if (shown > 1) C.face(ctx, wp.x - 2, wp.y - 1, cw, ch, waste[shown - 2]);
-      const s = { t: 'waste' };
-      C.face(ctx, wp.x, wp.y + (same(sel, s) ? -4 : 0), cw, ch, waste[shown - 1], flyingWaste ? null : hl(s));
+      var ws = { t: 'waste' };
+      C.face(ctx, wp.x, wp.y + (same(sel, ws) ? -4 : 0), cw, ch, waste[shown - 1],
+        flyingWaste ? null : hl(ws));
     } else C.slot(ctx, wp.x, wp.y, cw, ch, null);
-    const passTxt = LEVELS[level].passes === Infinity ? 'Unlimited passes' : `Pass ${passes} of ${LEVELS[level].passes}`;
-    label(ctx, passTxt, wp.x + cw / 2, wp.y + ch + 12);
-    // carte in volo
-    for (const f of flying) {
-      const t = easeInOut(clamp(f.t, 0, 1));
-      const x = lerp(f.x, f.tx, t), y = lerp(f.y, f.ty, t) - Math.sin(t * Math.PI) * (f.toWaste ? 20 : 60);
-      ctx.save(); ctx.translate(x + cw / 2, y + ch / 2); ctx.rotate((f.rot || 0) * t);
-      if (f.flip) { const k = Math.abs(Math.cos(t * Math.PI)); ctx.scale(Math.max(0.05, k), 1); if (t < 0.5) C.back(ctx, -cw / 2, -ch / 2, cw, ch, '#8f1d2c'); else C.face(ctx, -cw / 2, -ch / 2, cw, ch, f.card); }
-      else C.face(ctx, -cw / 2, -ch / 2, cw, ch, f.card);
-      ctx.restore();
+    label(LEVELS[level].passes === Infinity
+      ? 'Pass ' + passes + ' · unlimited'
+      : 'Pass ' + passes + ' of ' + LEVELS[level].passes, wp.x + cw / 2, wp.y + ch + 13);
+
+    // cursore tastiera
+    if (kbActive && playing) {
+      var list = cursorList();
+      if (list.length) {
+        var cur = list[clamp(cursorIdx, 0, list.length - 1)];
+        var cp = cur.t === 'stock' ? geo.stock : posOf(cur);
+        outline(cp.x, cp.y, cw, ch, '#ffffff', true);
+      }
     }
-    PP.drawFx();
-    hud(ctx, W);
-    A.grain(ctx, W, H, 0.045);
+    // carte in volo
+    flying.forEach(function (f) {
+      var t = clamp(f.t, 0, 1), e = t * t * (3 - 2 * t);
+      var x = f.x + (f.tx - f.x) * e;
+      var y = f.y + (f.ty - f.y) * e - Math.sin(e * Math.PI) * (f.toWaste ? 20 : 60);
+      ctx.save(); ctx.translate(x + cw / 2, y + ch / 2); ctx.rotate((f.rot || 0) * e);
+      if (f.flip) {
+        var kk = Math.abs(Math.cos(e * Math.PI));
+        ctx.scale(Math.max(0.05, kk), 1);
+        if (e < 0.5) C.back(ctx, -cw / 2, -ch / 2, cw, ch, BACK);
+        else C.face(ctx, -cw / 2, -ch / 2, cw, ch, f.card);
+      } else C.face(ctx, -cw / 2, -ch / 2, cw, ch, f.card);
+      ctx.restore();
+    });
+    floats.forEach(function (f) {
+      ctx.save();
+      ctx.globalAlpha = clamp(1 - f.t, 0, 1);
+      ctx.fillStyle = f.col;
+      ctx.font = '800 18px system-ui, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(f.text, f.x, f.y - f.t * 44);
+      ctx.restore();
+    });
+    particles.forEach(function (pt) {
+      ctx.save(); ctx.globalAlpha = clamp(pt.life, 0, 1);
+      ctx.fillStyle = pt.col; ctx.beginPath(); ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    });
   }
-  function label(ctx, t, x, y) { PP.text(t, x, y, Math.max(10, geo.cw * 0.16), 'rgba(255,255,255,.62)', 'center', 700); }
 
-  function hud(ctx, W) {
-    PP.text(`${score}`, 14, 24, 22, '#fff', 'left', 850);
-    PP.text(`${LEVELS[level].label} · ${fmt(time)} · ${left()} left`, 14, 45, 11.5, 'rgba(255,255,255,.7)', 'left', 650);
-    const bh = 38, bw = 72, gap = 8;
-    let x = W - 110 - bw * 2 - gap;
-    if (x < 150) x = W / 2 - bw - gap / 2 + 20;
-    btns.undo = A.button(ctx, x, 9, bw, bh, 'Undo', { disabled: !history.length || won });
-    btns.hint = A.button(ctx, x + bw + gap, 9, bw, bh, 'Hint', { disabled: won });
+  var lastT = 0;
+  function loop(t) {
+    requestAnimationFrame(loop);
+    var dt = Math.min(0.05, (t - lastT) / 1000 || 0); lastT = t;
+    if (state === 'playing' && !overKind) {
+      time += dt;
+      if (Math.floor(time) !== loop._sec) {
+        loop._sec = Math.floor(time);
+        if (Math.floor(time) % 5 === 0) save();
+      }
+    }
+    flying.forEach(function (f) { f.t += dt * (f.toWaste ? 4.5 : 2.6); });
+    flying = flying.filter(function (f) { return f.t < 1; });
+    floats.forEach(function (f) { f.t += dt * 0.9; });
+    floats = floats.filter(function (f) { return f.t < 1; });
+    particles.forEach(function (pt) { pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vy += 520 * dt; pt.life -= dt; });
+    particles = particles.filter(function (pt) { return pt.life > 0; });
+    if (loseAt && performance.now() >= loseAt && !flying.length && state === 'playing') lose();
+    draw();
   }
 
-  // ── INPUT ───────────────────────────────────────
-  const inCard = (p, q) => p.x >= q.x && p.x <= q.x + geo.cw && p.y >= q.y && p.y <= q.y + geo.ch;
+  // ── input puntatore ──
+  var inRect = function (p, x, y, w, h) { return p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h; };
   function pick(p) {
-    for (let r = 6; r >= 0; r--) for (let i = 0; i <= r; i++) if (pyr[r][i] && inCard(p, posOf({ t: 'pyr', r, i }))) return free(r, i) ? { t: 'pyr', r, i } : 'blocked';
-    if (waste.length && inCard(p, geo.waste)) return { t: 'waste' };
-    if (inCard(p, geo.stock)) return 'stock';
+    for (var r = 6; r >= 0; r--) for (var i = 0; i <= r; i++) {
+      if (!pyr[r][i]) continue;
+      var q = posOf({ t: 'pyr', r: r, i: i });
+      if (inRect(p, q.x, q.y, geo.cw, geo.ch)) {
+        return free(r, i) ? { t: 'pyr', r: r, i: i } : { t: 'blocked', r: r, i: i };
+      }
+    }
+    if (waste.length && inRect(p, geo.waste.x, geo.waste.y, geo.cw, geo.ch)) return { t: 'waste' };
+    if (inRect(p, geo.stock.x, geo.stock.y, geo.cw, geo.ch)) return { t: 'stock' };
     return null;
   }
-  function pointerDown(p) {
-    if (won || over) return;
-    if (A.hit(p, btns.undo)) return undo();
-    if (A.hit(p, btns.hint)) return showHint();
-    const s = pick(p);
-    if (s === 'stock') return draw1();
-    if (!s || s === 'blocked') { if (s === 'blocked') sfx.tone(180, 0.05, 'square', 0.04); sel = null; return; }
-    const c = cardAt(s);
-    if (c.r === 13) return remove([s]);
-    if (sel && !same(sel, s) && cardAt(sel).r + c.r === 13) return remove([sel, s]);
-    if (same(sel, s)) { sel = null; return; }
-    sel = s; hint = null;
-    sfx.tone(520, 0.03, 'sine', 0.06);
+  function activate(s) {
+    if (s.t === 'stock') { draw1(); return; }
+    var c = cardAt(s);
+    if (c.r === 13) { remove([s]); return; }
+    if (sel && !same(sel, s)) {
+      if (cardAt(sel).r + c.r === 13) { remove([sel, s]); return; }
+      tone(170, 0.06, 'square', 0.04);
+      showMsg(cardName(cardAt(sel)) + ' and ' + cardName(c) + ' make ' +
+        (cardAt(sel).r + c.r) + ', not 13. The ' + cardName(cardAt(sel)) +
+        ' needs a ' + RANKS[13 - cardAt(sel).r] + '.');
+      sel = s; hintMark = null;
+      announce('Selected the ' + cardName(c) + '. It needs a ' + RANKS[13 - c.r] + '.');
+      return;
+    }
+    if (same(sel, s)) { sel = null; announce('Selection cleared.'); return; }
+    sel = s; hintMark = null;
+    tone(520, 0.03, 'sine', 0.06);
+    announce('Selected the ' + cardName(c) + '. It needs a ' + RANKS[13 - c.r] + ' to make 13.');
   }
-  function showHint() {
-    const pair = findPair();
-    if (pair) hint = pair;
-    else if (stock.length || canRecycle()) { hint = null; PP.floatText('Draw from the deck', geo.stock.x + geo.cw / 2, geo.stock.y - 8, '#ffe08a', 15); }
-    else PP.floatText('No moves left', PP.W / 2, PP.H / 2, '#ffb3b3', 18);
-    sfx.tone(700, 0.05, 'sine', 0.06);
-  }
-  function keyDown(code) {
-    if (code === 'KeyZ' || code === 'Backspace') undo();
-    else if (code === 'KeyH') showHint();
-    else if (code === 'Space' || code === 'KeyD') draw1();
-  }
-
-  function update(dt) {
-    if (!won && !over) time += dt;
-    for (const f of flying) f.t += dt * (f.toWaste ? 4.5 : 2.6);
-    flying = flying.filter(f => f.t < 1);
-    if (!won && !over && !flying.length && stuck()) lose();
-  }
-
-  // stati per gli screenshot
-  function demo(n) {
-    start([0, 4417, 9001, 1503][n]);
-    const steps = [0, 9, 20, 4][n];
-    for (let k = 0; k < steps; k++) { const pr = findPair(); if (pr) remove(pr); else draw1(); }
-    flying = []; PP.clearFx(); time = [0, 95, 241, 30][n];
-    if (n === 3) { const pr = findPair(); if (pr) hint = pr; }
-  }
-
-  function icon(c, S) {
-    A.table(c, S, S, FELT, { vignette: 0.6 });
-    const w = S * 0.2, h = w * 1.4;
-    const cards = [[0, 0, { r: 13, s: 1 }], [-1, 1, { r: 6, s: 0 }], [1, 1, { r: 7, s: 2 }], [-2, 2, { r: 12, s: 3 }], [0, 2, { r: 1, s: 1 }], [2, 2, { r: 9, s: 0 }]];
-    for (const [i, r, card] of cards) C.face(c, S / 2 - w / 2 + i * w * 0.56, S * 0.16 + r * h * 0.48, w, h, card);
-  }
-
-  PP.run({
-    id: GAME_ID,
-    title: 'Pyramid Solitaire',
-    intro: 'Clear the pyramid by pairing cards that add up to 13.\nKings go on their own; Queens pair with Aces, Jacks with Twos.',
-    stats: () => {
-      const cur = (store.get('stats', {})['l' + level]) || { wins: 0, best: 0 };
-      return [{ label: 'Best', value: cur.best, hi: true }, { label: 'Wins', value: cur.wins }, { label: 'Games', value: store.get('played', 0) }];
-    },
-    choices: () => [{ label: 'Difficulty', style: 'cards', value: level, options: LEVELS, onChange: i => { level = i; store.set('level', i); PP.showMain(); } }],
-    pauseText: () => `Game #${gameNo} · ${score} points · ${left()} cards left`,
-    init() { level = store.get('level', 1); },
-    start: () => start(), update, draw, pointerDown, keyDown, demo, icon,
+  canvas.addEventListener('pointerdown', function (e) {
+    if (state !== 'playing' || overKind) return;
+    kbActive = false;
+    var s = pick({ x: e.clientX, y: e.clientY });
+    if (!s) { sel = null; return; }
+    e.preventDefault();
+    if (s.t === 'blocked') {
+      tone(180, 0.05, 'square', 0.04);
+      var cover = [];
+      if (pyr[s.r + 1][s.i]) cover.push(cardName(pyr[s.r + 1][s.i]));
+      if (pyr[s.r + 1][s.i + 1]) cover.push(cardName(pyr[s.r + 1][s.i + 1]));
+      showMsg('The ' + cardName(pyr[s.r][s.i]) + ' is covered by the ' +
+        cover.join(' and the ') + '. Free it first.');
+      return;
+    }
+    activate(s);
   });
+
+  // ── tastiera ──
+  function cursorList() {
+    var list = availables();
+    list.push({ t: 'stock' });
+    return list;
+  }
+  function describeCursor(s) {
+    if (s.t === 'stock') {
+      return stock.length
+        ? 'Deck, ' + stock.length + ' cards. Enter draws.'
+        : canRecycle() ? 'Deck empty. Enter redeals for another pass.' : 'Deck empty, no passes left.';
+    }
+    var c = cardAt(s);
+    return (s.t === 'waste' ? 'Waste: ' : 'Row ' + (s.r + 1) + ': ') + cardName(c) +
+      (c.r === 13 ? '. Enter removes the King.' : '. It needs a ' + RANKS[13 - c.r] + '.');
+  }
+  document.addEventListener('keydown', function (e) {
+    var tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT') return;
+    if (state === 'menu') return;
+    if (e.code === 'KeyM') { toggleSound(); return; }
+    if (state === 'paused') { if (e.code === 'Escape' || e.code === 'KeyP') resume(); return; }
+    if (state !== 'playing') return;
+    var handled = true;
+    if (e.code === 'Escape' || e.code === 'KeyP') pause();
+    else if (e.code === 'KeyZ' || e.code === 'Backspace') undo();
+    else if (e.code === 'KeyH') showHint();
+    else if (e.code === 'KeyD') draw1();
+    else if (e.code === 'Space') { if (tag === 'BUTTON') handled = false; else draw1(); }
+    else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' ||
+             e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+      kbActive = true;
+      var list = cursorList();
+      var step = (e.code === 'ArrowLeft' || e.code === 'ArrowUp') ? -1 : 1;
+      cursorIdx = ((cursorIdx + step) % list.length + list.length) % list.length;
+      announce(describeCursor(list[cursorIdx]));
+    } else if (e.code === 'Enter') {
+      if (tag === 'BUTTON') handled = false;
+      else {
+        kbActive = true;
+        var list2 = cursorList();
+        activate(list2[clamp(cursorIdx, 0, list2.length - 1)]);
+      }
+    } else handled = false;
+    if (handled) e.preventDefault();
+  });
+
+  // ── HUD / messaggi / pannelli ──
+  function updateHud() {
+    if (!pyr) return;
+    $('hud-score').textContent = score + ' pts · ' + fmt(time);
+    $('hud-left').textContent = left() + ' left · #' + gameNo;
+    $('hud-pass').textContent = LEVELS[level].label + ' · ' +
+      (LEVELS[level].passes === Infinity ? 'Pass ' + passes + ' ∞' : 'Pass ' + passes + '/' + LEVELS[level].passes);
+    $('btn-undo').disabled = !history.length || overKind === 'win';
+    $('btn-draw').textContent = !stock.length && canRecycle() ? 'Redeal' : 'Draw';
+    $('btn-draw').disabled = !!overKind || (!stock.length && !canRecycle());
+    $('btn-hint').disabled = !!overKind;
+  }
+  function showMsg(text) {
+    msgEl.textContent = text; msgEl.classList.remove('hidden');
+    clearTimeout(msgTimer);
+    msgTimer = setTimeout(function () { msgEl.classList.add('hidden'); }, 3800);
+  }
+  function announce(text) { srEl.textContent = text; }
+  var panelCb = {};
+  function showPanel(eyebrow, title, text, primaryLabel, primaryCb, secondaryLabel, secondaryCb, extraLabel, extraCb) {
+    $('ov-title').textContent = eyebrow;
+    $('ov-name').textContent = title;
+    $('ov-text').textContent = text;
+    var bp = $('ov-primary'), bs = $('ov-secondary'), bx = $('ov-extra');
+    bp.textContent = primaryLabel; panelCb.primary = primaryCb;
+    if (secondaryLabel) { bs.textContent = secondaryLabel; bs.classList.remove('hidden'); panelCb.secondary = secondaryCb; }
+    else bs.classList.add('hidden');
+    if (extraLabel) { bx.textContent = extraLabel; bx.classList.remove('hidden'); panelCb.extra = extraCb; }
+    else bx.classList.add('hidden');
+    overlayEl.classList.remove('hidden');
+    bp.focus();
+  }
+  $('ov-primary').addEventListener('click', function () { if (panelCb.primary) panelCb.primary(); });
+  $('ov-secondary').addEventListener('click', function () { if (panelCb.secondary) panelCb.secondary(); });
+  $('ov-extra').addEventListener('click', function () { if (panelCb.extra) panelCb.extra(); });
+  $('ov-menu').addEventListener('click', toMenu);
+
+  function pause() {
+    if (state !== 'playing') return;
+    state = 'paused'; save();
+    showPanel('Paused', 'Pyramid Solitaire',
+      LEVELS[level].label + ' · Deal #' + gameNo + ' · ' + score + ' points · ' +
+      left() + ' cards left · ' + fmt(time),
+      'Resume', resume,
+      'Restart deal', function () { freshGame(level, gameNo, false); },
+      'New deal', function () { freshGame(level, null, true); });
+  }
+  function resume() {
+    if (state !== 'paused') return;
+    state = 'playing'; overlayEl.classList.add('hidden'); updateHud();
+  }
+  function toMenu() {
+    if (state === 'playing' || state === 'paused') save();
+    state = 'menu'; overKind = null; loseAt = 0;
+    overlayEl.classList.add('hidden');
+    hudEl.classList.add('hidden'); cornerEl.classList.add('hidden'); barEl.classList.add('hidden');
+    msgEl.classList.add('hidden');
+    refreshStart();
+    startEl.classList.remove('hidden');
+  }
+  document.addEventListener('visibilitychange', function () { if (document.hidden && state === 'playing') pause(); });
+  window.addEventListener('blur', function () { if (state === 'playing') pause(); });
+
+  function toggleSound() {
+    muted = !muted; store.set('muted', muted); paintSound();
+    if (!muted) tone(660, 0.06, 'triangle', 0.07);
+  }
+  function paintSound() {
+    var b = $('btn-sound');
+    b.setAttribute('aria-pressed', String(!muted));
+    b.setAttribute('aria-label', muted ? 'Sound off' : 'Sound on');
+  }
+  $('btn-sound').addEventListener('click', function (e) { toggleSound(); e.currentTarget.blur(); });
+  $('btn-pause').addEventListener('click', function (e) { pause(); e.currentTarget.blur(); });
+  $('btn-undo').addEventListener('click', function (e) { undo(); e.currentTarget.blur(); });
+  $('btn-hint').addEventListener('click', function (e) { showHint(); e.currentTarget.blur(); });
+  $('btn-draw').addEventListener('click', function (e) { draw1(); e.currentTarget.blur(); });
+
+  // ── schermata iniziale ──
+  function refreshStart() {
+    var sv = loadSave(), bc = $('btn-continue');
+    if (sv) {
+      var svLeft = sv.pyr.reduce(function (n, row) {
+        return n + row.filter(Boolean).length;
+      }, 0);
+      bc.textContent = 'Continue ' + LEVELS[clamp(sv.level || 0, 0, 2)].label +
+        ' — deal #' + (sv.gameNo || 1) + ', ' + svLeft + ' cards left, ' + (sv.score || 0) + ' pts';
+      bc.classList.remove('hidden');
+    } else bc.classList.add('hidden');
+    $('deal-level').textContent = 'at ' + LEVELS[level].label + ' level';
+    var st = store.get('stats', {}), parts = [];
+    LEVELS.forEach(function (lv, i) {
+      var cur = st['l' + i];
+      if (cur && (cur.wins || cur.best)) parts.push(lv.label + ' best ' + cur.best + ' · ' + cur.wins + ' wins');
+    });
+    var played = store.get('played', 0);
+    $('record').textContent = parts.length
+      ? parts.join('  ·  ') + (played ? '  ·  Games: ' + played : '')
+      : 'Tip: free the lower rows first — they uncover the most cards.';
+  }
+  [0, 1, 2].forEach(function (i) {
+    $('btn-level-' + i).addEventListener('click', function () { freshGame(i, null, true); });
+  });
+  $('btn-continue').addEventListener('click', continueGame);
+  $('deal-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var n = parseInt($('deal-input').value, 10);
+    if (!n || n < 1 || n > 99999) {
+      $('deal-level').textContent = 'enter a deal number from 1 to 99999';
+      $('deal-input').focus();
+      return;
+    }
+    freshGame(level, n, true);
+  });
+
+  // ── disposizioni per screenshot e prove ──
+  function arrange(n) {
+    suppressSave = true;
+    level = 1;
+    if (n === 4 || n === 5) {
+      // 4: a una mossa dalla vittoria · 5: nessuna coppia più possibile
+      gameNo = 4417; passes = 1; score = n === 4 ? 340 : 120;
+      time = 150; history = []; sel = null; hintMark = null;
+      flying = []; particles = []; floats = []; overKind = null; loseAt = 0;
+      pyr = [];
+      for (var r = 0; r < 7; r++) { pyr.push([]); for (var i = 0; i <= r; i++) pyr[r].push(null); }
+      if (n === 4) {
+        pyr[0][0] = { r: 13, s: 0 };
+        stock = [{ r: 5, s: 1 }]; waste = [{ r: 8, s: 2 }];
+      } else {
+        pyr[5][0] = { r: 4, s: 0 }; pyr[5][1] = { r: 4, s: 1 };
+        pyr[6][0] = { r: 2, s: 2 }; pyr[6][1] = { r: 3, s: 3 }; pyr[6][2] = { r: 2, s: 1 };
+        stock = []; waste = [{ r: 5, s: 0 }]; passes = 3;
+      }
+      enterGame(); updateHud(); checkEnd();
+      return;
+    }
+    var seeds = [0, 4417, 9001, 1503], steps = [0, 9, 20, 4], times = [0, 95, 241, 30];
+    deal(seeds[n] || 4417);
+    passes = 1; score = 0; time = times[n] || 0;
+    history = []; sel = null; hintMark = null; flying = []; particles = []; floats = [];
+    overKind = null; loseAt = 0;
+    state = 'playing';
+    for (var k = 0; k < (steps[n] || 0); k++) {
+      var pair = bestPair();
+      if (pair) remove(pair);
+      else if (stock.length || canRecycle()) draw1();
+      else break;
+      if (overKind) break;
+    }
+    flying = []; particles = []; floats = []; hintMark = null; loseAt = 0;
+    enterGame(); updateHud();
+    if (n === 3) showHint();
+  }
+  window.__pyramid = {
+    arrange: arrange,
+    state: function () {
+      return {
+        state: state, level: level, gameNo: gameNo, passes: passes, score: score,
+        time: Math.floor(time), overKind: overKind, left: left(),
+        pyr: pyr.map(function (row) { return row.map(pack); }),
+        stock: stock.map(pack), waste: waste.map(pack),
+        history: history.length,
+        pairs: allPairs().map(function (m) {
+          return m.map(function (s) { return s.t === 'waste' ? 'w' : s.r + ',' + s.i; });
+        }),
+        hint: bestPair() ? bestPair().map(function (s) { return s.t === 'waste' ? 'w' : s.r + ',' + s.i; }) : null,
+        dead: deadEnd(), sel: sel ? (sel.t === 'waste' ? 'w' : sel.r + ',' + sel.i) : null
+      };
+    },
+    geo: function () {
+      return { cw: geo.cw, ch: geo.ch, x0: geo.x0, y0: geo.y0, gap: geo.gap, step: geo.step, wide: geo.wide };
+    },
+    cardXY: function (r, i) {
+      var p = posOf({ t: 'pyr', r: r, i: i });
+      return { x: p.x + geo.cw / 2, y: p.y + geo.ch * 0.85 };
+    },
+    stockXY: function () { return { x: geo.stock.x + geo.cw / 2, y: geo.stock.y + geo.ch / 2 }; },
+    wasteXY: function () { return { x: geo.waste.x + geo.cw / 2, y: geo.waste.y + geo.ch / 2 }; }
+  };
+
+  // ── avvio ──
+  level = clamp(store.get('level', 1), 0, 2);
+  deal(4417);
+  passes = 1; score = 0; time = 0;
+  history = []; sel = null; hintMark = null; flying = []; particles = []; floats = [];
+  resize(); paintSound(); refreshStart(); updateHud();
+  requestAnimationFrame(loop);
 })();
