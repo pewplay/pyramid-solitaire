@@ -36,17 +36,31 @@
     <canvas id="game" role="img" aria-label="Pyramid Solitaire table: 28 face-up cards in seven rows, with the deck and waste pile beside them. Tap two uncovered cards that add up to 13 to remove them; tap a King to remove it alone."></canvas>
     <p id="sr-status" class="sr-only" aria-live="polite"></p>
 
-    <div id="hud" class="hidden">
-      <span id="hud-score" class="chip">0 pts</span>
-      <span id="hud-left" class="chip">28 left</span>
-      <span id="hud-pass" class="chip">Pass 1 of 3</span>
+    <div id="hud-mode" class="hidden">
+      <div class="mode-name" id="hud-mode-name">Classic</div>
+      <div class="mode-sub" id="hud-mode-sub">Deal #4417 · Pass 1 of 3 · 0:00</div>
     </div>
 
-    <div id="corner" class="hidden">
-      <button id="btn-pause" class="pp-iconbtn" type="button" aria-label="Pause">
+    <div id="scoreboard" class="hidden" aria-live="off">
+      <div class="sb-side left">
+        <div class="sb-name">Score</div>
+        <div class="sb-score" id="sb-score">0</div>
+      </div>
+      <div class="sb-mid"><span>PAIRS MAKE 13</span><span>KINGS GO ALONE</span></div>
+      <div class="sb-side right">
+        <div class="sb-name">Cards left</div>
+        <div class="sb-score" id="sb-left">28</div>
+      </div>
+    </div>
+
+    <div class="topbar">
+      <button id="btn-fullscreen" class="pp-iconbtn" type="button" aria-label="Enter fullscreen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button id="btn-pause" class="pp-iconbtn hidden" type="button" aria-label="Pause">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
       </button>
-      <button id="btn-sound" class="pp-iconbtn" type="button" aria-label="Sound on" aria-pressed="true">
+      <button id="btn-sound" class="pp-iconbtn hidden" type="button" aria-label="Sound on" aria-pressed="true">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7" fill="none" stroke-width="2" stroke-linecap="round"/></svg>
       </button>
     </div>
@@ -65,7 +79,7 @@
           <svg class="pp-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-pyramid"/></svg>
           <div>
             <h1 id="start-title" class="pp-start-title">Pyramid Solitaire</h1>
-            <p class="pp-start-lead">Clear 28 cards by pairing uncovered cards that add up to 13. Kings go alone; Queens pair with Aces, Jacks with Twos.</p>
+            <p class="pp-start-lead">Clear 28 cards by pairing uncovered cards that add up to 13. Kings go alone; Queens pair with Aces, Jacks with Twos. Tap the cards, use Undo, Hint and Draw under the table, and the red button top-right for fullscreen.</p>
           </div>
         </header>
 

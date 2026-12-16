@@ -20,8 +20,9 @@
   var C = window.Cards;
   var $ = function (id) { return document.getElementById(id); };
   var canvas = $('game'), ctx = canvas.getContext('2d');
-  var startEl = $('start'), overlayEl = $('overlay'), hudEl = $('hud'),
-      cornerEl = $('corner'), barEl = $('bar'), msgEl = $('msg'), srEl = $('sr-status');
+  var startEl = $('start'), overlayEl = $('overlay'), hudModeEl = $('hud-mode'),
+      scoreboardEl = $('scoreboard'), barEl = $('bar'), msgEl = $('msg'), srEl = $('sr-status');
+  var btnFs = $('btn-fullscreen'), btnPause = $('btn-pause'), btnSound = $('btn-sound');
   var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   var LEVELS = [
@@ -191,7 +192,9 @@
   function enterGame() {
     state = 'playing';
     startEl.classList.add('hidden'); overlayEl.classList.add('hidden');
-    hudEl.classList.remove('hidden'); cornerEl.classList.remove('hidden'); barEl.classList.remove('hidden');
+    hudModeEl.classList.remove('hidden'); scoreboardEl.classList.remove('hidden');
+    btnPause.classList.remove('hidden'); btnSound.classList.remove('hidden');
+    barEl.classList.remove('hidden');
     cursorIdx = 0; kbActive = false;
     layout(); updateHud();
   }
@@ -414,23 +417,29 @@
 
   // ── geometria (originale, con spazio per HUD e barra azioni) ──
   function layout() {
-    var topPad = 64, bottomPad = 86, pad = 12;
+    // spazio vero per scoreboard/modo in alto e pulsanti in basso, misurato sul layout HUD
+    var portrait = W <= 640;
+    var topPad = portrait ? 152 : (H <= 520 ? 84 : 112);
+    var bottomPad = portrait ? 94 : (H <= 520 ? 72 : 90);
+    var pad = 12;
     var wide = W / H > 1.25;
-    var ov = wide ? 0.44 : 0.5;
+    var ov = wide ? (H <= 520 ? 0.4 : 0.42) : 0.58;
     var cw;
-    if (wide) cw = Math.min((W - pad * 2) / (7 * 1.06 + 2.6), (H - topPad - bottomPad) / (1.4 * (1 + 6 * ov) + 0.35), 112);
+    if (wide) cw = Math.min((W - pad * 2) / (7 * 1.06 + 3.1), (H - topPad - bottomPad) / (1.4 * (1 + 6 * ov) + 0.35), 118);
     else cw = Math.min((W - pad * 2) / (7 * 1.05), (H - topPad - bottomPad) / (1.4 * (1 + 6 * ov) + 1.4 * 1.5), 104);
     cw = Math.max(30, cw);
     var ch = cw * 1.4, gap = cw * (wide ? 0.06 : 0.05), step = ch * ov;
     var pw = 7 * cw + 6 * gap, ph = ch + 6 * step;
     var x0, y0, stockP, wasteP;
     if (wide) {
-      var total = pw + cw * 2.6;
+      // mazzo a sinistra, scarti a destra: piramide centrata, tavolo pieno
+      var side = cw * 1.55;
+      var total = pw + side * 2;
       var sx = (W - total) / 2;
-      x0 = sx + cw * 2.6;
+      x0 = sx + side;
       y0 = topPad + Math.max(0, (H - topPad - bottomPad - ph) / 2);
-      stockP = { x: sx, y: y0 + ch * 0.1 };
-      wasteP = { x: sx, y: y0 + ch * 1.4 };
+      stockP = { x: sx, y: y0 + ph / 2 - ch / 2 };
+      wasteP = { x: x0 + pw + cw * 0.55, y: y0 + ph / 2 - ch / 2 };
     } else {
       x0 = (W - pw) / 2;
       y0 = topPad + Math.max(0, (H - topPad - bottomPad - ph - ch * 1.5) / 2);
@@ -466,30 +475,64 @@
   }
   function label(text, x, y) {
     ctx.save();
-    ctx.fillStyle = 'rgba(255,255,255,.72)';
-    ctx.font = '700 ' + Math.max(10, geo.cw * 0.15) + 'px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255,243,214,.88)';
+    ctx.font = '800 ' + Math.max(10, Math.min(14, geo.cw * 0.16)) + 'px system-ui, sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(text, x, y);
     ctx.restore();
   }
   function draw() {
     var light = document.documentElement.getAttribute('data-theme') === 'light';
-    var g = ctx.createRadialGradient(W / 2, H * 0.38, 20, W / 2, H / 2, Math.max(W, H) * 0.85);
-    if (light) { g.addColorStop(0, '#2f8a68'); g.addColorStop(1, '#1d5a45'); }
-    else { g.addColorStop(0, '#1d5a45'); g.addColorStop(1, '#0f3329'); }
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // tavolo da club: bordo in legno scuro, panno verde con rombi appena
+    // accennati, filetto dorato. Il panno riempie tutto lo schermo.
+    var wood = ctx.createLinearGradient(0, 0, W, H);
+    if (light) { wood.addColorStop(0, '#7a5230'); wood.addColorStop(1, '#5d3d22'); }
+    else { wood.addColorStop(0, '#4a3220'); wood.addColorStop(1, '#33200f'); }
+    ctx.fillStyle = wood; ctx.fillRect(0, 0, W, H);
+    var inset = Math.max(8, Math.min(16, W * 0.012));
+    var g = ctx.createRadialGradient(W / 2, H * 0.36, 20, W / 2, H / 2, Math.max(W, H) * 0.85);
+    if (light) { g.addColorStop(0, '#2e8a64'); g.addColorStop(0.6, '#1f6a4c'); g.addColorStop(1, '#174f39'); }
+    else { g.addColorStop(0, '#1f6a4c'); g.addColorStop(0.6, '#174f39'); g.addColorStop(1, '#0e3828'); }
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(inset, inset, W - inset * 2, H - inset * 2, 18);
+    ctx.fillStyle = g; ctx.fill(); ctx.clip();
+    // rombi del panno
+    ctx.strokeStyle = 'rgba(255,246,220,.05)'; ctx.lineWidth = 1;
+    var ds = 46;
+    ctx.beginPath();
+    for (var dx = -H; dx < W + H; dx += ds) {
+      ctx.moveTo(dx, 0); ctx.lineTo(dx + H, H);
+      ctx.moveTo(dx + H, 0); ctx.lineTo(dx, H);
+    }
+    ctx.stroke();
+    // alone caldo sotto la piramide
+    var glow = ctx.createRadialGradient(W / 2, H * 0.42, 10, W / 2, H * 0.42, Math.min(W, H) * 0.55);
+    glow.addColorStop(0, 'rgba(240,180,41,.13)'); glow.addColorStop(1, 'rgba(240,180,41,0)');
+    ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(inset + 7, inset + 7, W - (inset + 7) * 2, H - (inset + 7) * 2, 13);
+    ctx.strokeStyle = 'rgba(240,180,41,.5)'; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.restore();
     if (!pyr) return;
     layout();
     var cw = geo.cw, ch = geo.ch;
-    // piramide incisa nel panno, come un'impronta
+    // piramide incisa nel panno, come un'impronta dorata
     ctx.save();
-    ctx.globalAlpha = 0.1; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
     var cx = geo.x0 + geo.pw / 2;
     ctx.beginPath();
-    ctx.moveTo(cx, geo.y0 - ch * 0.25);
-    ctx.lineTo(geo.x0 - cw * 0.3, geo.y0 + geo.ph + ch * 0.15);
-    ctx.lineTo(geo.x0 + geo.pw + cw * 0.3, geo.y0 + geo.ph + ch * 0.15);
-    ctx.closePath(); ctx.stroke();
+    ctx.moveTo(cx, geo.y0 - ch * 0.28);
+    ctx.lineTo(geo.x0 - cw * 0.34, geo.y0 + geo.ph + ch * 0.18);
+    ctx.lineTo(geo.x0 + geo.pw + cw * 0.34, geo.y0 + geo.ph + ch * 0.18);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255,246,220,.045)'; ctx.fill();
+    ctx.strokeStyle = 'rgba(240,180,41,.34)'; ctx.lineWidth = 2; ctx.stroke();
+    // piastre dorate sotto mazzo e scarti
+    [geo.stock, geo.waste].forEach(function (pp) {
+      ctx.beginPath(); ctx.roundRect(pp.x - 7, pp.y - 7, cw + 14, ch + 14, cw * 0.13);
+      ctx.fillStyle = 'rgba(8,38,28,.4)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(240,180,41,.4)'; ctx.lineWidth = 1.5; ctx.stroke();
+    });
     ctx.restore();
 
     var playing = state === 'playing' && !overKind;
@@ -513,10 +556,10 @@
     if (stock.length) {
       var n = Math.min(4, Math.ceil(stock.length / 6));
       for (k = n - 1; k >= 0; k--) C.back(ctx, sp.x - k * 1.5, sp.y - k * 1.5, cw, ch, BACK);
-      label(stock.length + ' in deck', sp.x + cw / 2, sp.y + ch + 13);
+      label(geo.wide ? 'DECK · ' + stock.length : 'DECK ' + stock.length, sp.x + cw / 2, sp.y + ch + 16);
     } else {
       C.slot(ctx, sp.x, sp.y, cw, ch, canRecycle() ? '↻' : '');
-      label(canRecycle() ? 'Tap to redeal' : 'Deck empty', sp.x + cw / 2, sp.y + ch + 13);
+      label(canRecycle() ? 'TAP TO REDEAL' : 'DECK EMPTY', sp.x + cw / 2, sp.y + ch + 16);
     }
     if (hintMark && hintMark.draw && now < hintMark.until) outline(sp.x, sp.y, cw, ch, '#2fd47a');
     // scarti
@@ -529,9 +572,12 @@
       C.face(ctx, wp.x, wp.y + (same(sel, ws) ? -4 : 0), cw, ch, waste[shown - 1],
         flyingWaste ? null : hl(ws));
     } else C.slot(ctx, wp.x, wp.y, cw, ch, null);
-    label(LEVELS[level].passes === Infinity
-      ? 'Pass ' + passes + ' · unlimited'
-      : 'Pass ' + passes + ' of ' + LEVELS[level].passes, wp.x + cw / 2, wp.y + ch + 13);
+    label(geo.wide
+      ? (LEVELS[level].passes === Infinity
+        ? 'WASTE · PASS ' + passes + ' ∞'
+        : 'WASTE · PASS ' + passes + '/' + LEVELS[level].passes)
+      : 'WASTE ' + (LEVELS[level].passes === Infinity ? passes + '∞' : passes + '/' + LEVELS[level].passes),
+      wp.x + cw / 2, wp.y + ch + 16);
 
     // cursore tastiera
     if (kbActive && playing) {
@@ -579,6 +625,7 @@
       time += dt;
       if (Math.floor(time) !== loop._sec) {
         loop._sec = Math.floor(time);
+        updateHud();
         if (Math.floor(time) % 5 === 0) save();
       }
     }
@@ -662,8 +709,9 @@
   document.addEventListener('keydown', function (e) {
     var tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT') return;
-    if (state === 'menu') return;
+    if (e.code === 'Escape' && fsElement()) return; // Esc esce dal fullscreen, niente pausa
     if (e.code === 'KeyM') { toggleSound(); return; }
+    if (state === 'menu') return;
     if (state === 'paused') { if (e.code === 'Escape' || e.code === 'KeyP') resume(); return; }
     if (state !== 'playing') return;
     var handled = true;
@@ -693,10 +741,12 @@
   // ── HUD / messaggi / pannelli ──
   function updateHud() {
     if (!pyr) return;
-    $('hud-score').textContent = score + ' pts · ' + fmt(time);
-    $('hud-left').textContent = left() + ' left · #' + gameNo;
-    $('hud-pass').textContent = LEVELS[level].label + ' · ' +
-      (LEVELS[level].passes === Infinity ? 'Pass ' + passes + ' ∞' : 'Pass ' + passes + '/' + LEVELS[level].passes);
+    $('hud-mode-name').textContent = LEVELS[level].label;
+    $('hud-mode-sub').textContent = 'Deal #' + gameNo + ' · ' +
+      (LEVELS[level].passes === Infinity ? 'Pass ' + passes + ' ∞' : 'Pass ' + passes + ' of ' + LEVELS[level].passes) +
+      ' · ' + fmt(time);
+    $('sb-score').textContent = score;
+    $('sb-left').textContent = left();
     $('btn-undo').disabled = !history.length || overKind === 'win';
     $('btn-draw').textContent = !stock.length && canRecycle() ? 'Redeal' : 'Draw';
     $('btn-draw').disabled = !!overKind || (!stock.length && !canRecycle());
@@ -745,7 +795,9 @@
     if (state === 'playing' || state === 'paused') save();
     state = 'menu'; overKind = null; loseAt = 0;
     overlayEl.classList.add('hidden');
-    hudEl.classList.add('hidden'); cornerEl.classList.add('hidden'); barEl.classList.add('hidden');
+    hudModeEl.classList.add('hidden'); scoreboardEl.classList.add('hidden');
+    btnPause.classList.add('hidden'); btnSound.classList.add('hidden');
+    barEl.classList.add('hidden');
     msgEl.classList.add('hidden');
     refreshStart();
     startEl.classList.remove('hidden');
@@ -767,6 +819,32 @@
   $('btn-undo').addEventListener('click', function (e) { undo(); e.currentTarget.blur(); });
   $('btn-hint').addEventListener('click', function (e) { showHint(); e.currentTarget.blur(); });
   $('btn-draw').addEventListener('click', function (e) { draw1(); e.currentTarget.blur(); });
+
+  // ── fullscreen: pulsante rosso dentro il gioco, anche in menu ──
+  // Safari iPhone non ha il fullscreen degli elementi: pulsante nascosto.
+  // Se la richiesta viene rifiutata (iframe senza allowfullscreen) si nasconde.
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function fsSupported() {
+    var el = document.documentElement;
+    return !!((document.fullscreenEnabled || document.webkitFullscreenEnabled) &&
+              (el.requestFullscreen || el.webkitRequestFullscreen));
+  }
+  function syncFs() { btnFs.setAttribute('aria-label', fsElement() ? 'Exit fullscreen' : 'Enter fullscreen'); }
+  if (!fsSupported()) btnFs.classList.add('hidden');
+  document.addEventListener('fullscreenchange', syncFs);
+  document.addEventListener('webkitfullscreenchange', syncFs);
+  btnFs.addEventListener('click', function (e) {
+    e.currentTarget.blur();
+    try {
+      var pr;
+      if (fsElement()) pr = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen();
+      else {
+        var el = document.documentElement;
+        pr = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen();
+      }
+      if (pr && pr.catch) pr.catch(function () { btnFs.classList.add('hidden'); });
+    } catch (err) { btnFs.classList.add('hidden'); }
+  });
 
   // ── schermata iniziale ──
   function refreshStart() {
