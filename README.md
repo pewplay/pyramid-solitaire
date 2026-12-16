@@ -6,7 +6,7 @@ Pair cards that add up to 13 to clear a pyramid of 28 cards. Classic Pyramid sol
 
 ## How to play
 
-Tap two uncovered cards that add up to 13 to remove them; tap a King to remove it on its own. Tap the deck to turn over a new card onto the waste pile, which you can pair with the pyramid. Clear all 28 pyramid cards to win. Undo takes back any move, and your game is saved automatically.
+Tap two uncovered cards that add up to 13 to remove them; tap a King to remove it on its own. Tap the deck (or the Draw button under the table) to turn over a new card onto the waste pile, which you can pair with the pyramid. Clear all 28 pyramid cards to win. Undo takes back any move, Hint suggests the pair that uncovers the most, and your game is saved automatically. The red button top-right switches fullscreen on and off (hidden on iPhones, where Safari does not allow it).
 
 | Input | Action |
 |---|---|
@@ -17,6 +17,7 @@ Tap two uncovered cards that add up to 13 to remove them; tap a King to remove i
 | Z | Undo the last move |
 | Esc / P | Pause |
 | M | Sound on / off |
+| Red button (top right) | Fullscreen on / off |
 
 ## Run it locally
 

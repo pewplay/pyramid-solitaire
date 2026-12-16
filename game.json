@@ -3,7 +3,7 @@
   "title": "Pyramid Solitaire",
   "description": "Pair cards that add up to 13 to clear a pyramid of 28 cards. Classic Pyramid solitaire with three difficulty levels, free in your browser.",
   "about": "Pyramid Solitaire is a quick and clever patience game. Twenty-eight cards are dealt face up in a pyramid of seven rows, and your goal is to clear it completely by removing pairs of cards whose values add up to 13.\n\nAces count as 1, Jacks as 11, Queens as 12 and Kings as 13, so a King is removed on its own, a Queen pairs with an Ace, a Jack with a Two, and so on. You can only use cards that are not covered by other cards, plus the top card of the waste pile, which you fill by drawing from the deck.\n\nChoose how many times you can go through the deck: unlimited passes for a relaxed game, three passes for the classic rules, or a single pass for a real challenge. Clearing a whole row earns a bonus, and finishing the pyramid with passes to spare earns even more. Every deal has a number, so you can replay one you almost solved: type it on the start screen, or press Same deal after a game. Your game is saved automatically, so Continue picks it up exactly where you left it, and the Hint button suggests the pair that uncovers the most cards.",
-  "howToPlay": "Tap two uncovered cards that add up to 13 to remove them; tap a King to remove it on its own. Tap the deck to turn over a new card onto the waste pile, which you can pair with the pyramid. Clear all 28 pyramid cards to win. Undo takes back any move, and your game is saved automatically.",
+  "howToPlay": "Tap two uncovered cards that add up to 13 to remove them; tap a King to remove it on its own. Tap the deck (or the Draw button under the table) to turn over a new card onto the waste pile, which you can pair with the pyramid. Clear all 28 pyramid cards to win. Undo takes back any move, Hint suggests the pair that uncovers the most, and your game is saved automatically. The red button top-right switches fullscreen on and off.",
   "controls": [
     {
       "input": "Tap / Click",
@@ -32,6 +32,10 @@
     {
       "input": "M",
       "action": "Sound on / off"
+    },
+    {
+      "input": "Red button (top right)",
+      "action": "Fullscreen on / off"
     }
   ],
   "tips": [
@@ -53,6 +57,10 @@
     {
       "question": "Can every deal be solved?",
       "answer": "No. Pyramid depends on the order of the cards and many deals cannot be cleared. In our simulations a hint-following bot cleared about 4 in 10 Relaxed games and 1 in 3 Classic games, while Hard wins were rare. Careful planning beats the bot, and Undo lets you retry a line that went wrong."
+    },
+    {
+      "question": "Can I play Pyramid Solitaire fullscreen on my phone?",
+      "answer": "Yes. Tap the red button at the top right to fill the screen; tap it again (or press Esc on a keyboard) to leave fullscreen. On iPhones, where Safari does not allow element fullscreen, the button is hidden and the table already fills the screen."
     }
   ],
   "category": "Card",
