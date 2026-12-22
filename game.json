@@ -1,9 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Pyramid Solitaire",
-  "description": "Pair cards that add up to 13 to clear a pyramid of 28 cards. Classic Pyramid solitaire with three difficulty levels, free in your browser.",
+  "seoTitle": "Pyramid Solitaire: Free 13 Card Game Online",
+  "description": "Pyramid Solitaire is free to play online: pair cards adding up to 13 to clear the 28-card pyramid, with unlimited, three or one pass.",
   "about": "Pyramid Solitaire is a quick and clever patience game. Twenty-eight cards are dealt face up in a pyramid of seven rows, and your goal is to clear it completely by removing pairs of cards whose values add up to 13.\n\nAces count as 1, Jacks as 11, Queens as 12 and Kings as 13, so a King is removed on its own, a Queen pairs with an Ace, a Jack with a Two, and so on. You can only use cards that are not covered by other cards, plus the top card of the waste pile, which you fill by drawing from the deck.\n\nChoose how many times you can go through the deck: unlimited passes for a relaxed game, three passes for the classic rules, or a single pass for a real challenge. Clearing a whole row earns a bonus, and finishing the pyramid with passes to spare earns even more. Every deal has a number, so you can replay one you almost solved: type it on the start screen, or press Same deal after a game. Your game is saved automatically, so Continue picks it up exactly where you left it, and the Hint button suggests the pair that uncovers the most cards.",
-  "howToPlay": "Tap two uncovered cards that add up to 13 to remove them; tap a King to remove it on its own. Tap the deck (or the Draw button under the table) to turn over a new card onto the waste pile, which you can pair with the pyramid. Clear all 28 pyramid cards to win. Undo takes back any move, Hint suggests the pair that uncovers the most, and your game is saved automatically. The red button top-right switches fullscreen on and off.",
+  "howToPlay": "In Pyramid Solitaire, you clear a pyramid of 28 cards by removing pairs that add up to 13. Tap two uncovered cards to remove them. Aces count as 1, Jacks 11, Queens 12 and Kings 13, so a King is removed on its own. Tap the deck or Draw button to turn a card onto the waste pile, and pair it with a pyramid card if it fits.\n\nYou win when every pyramid card is gone. You can allow unlimited passes through the deck, three passes or just one. Cleared rows earn a bonus, and finishing with passes to spare earns more. Undo takes back moves and Hint suggests the pair that uncovers the most cards. Deals are numbered for replay, and your game is saved.",
   "controls": [
     {
       "input": "Tap / Click",
@@ -46,6 +47,18 @@
     "On Hard there is only one pass, so think before turning each card."
   ],
   "faq": [
+    {
+      "question": "How do you play Pyramid Solitaire?",
+      "answer": "Remove uncovered cards in pairs totalling 13, using the pyramid and the top waste card. Draw from the deck when you need new options, and clear all seven rows to win."
+    },
+    {
+      "question": "How do you win at Pyramid Solitaire?",
+      "answer": "Check every possible pair before drawing, work on the lower rows to uncover more cards, and sometimes hold a pair back if it will free a card you need later."
+    },
+    {
+      "question": "Can I replay a Pyramid Solitaire deal?",
+      "answer": "Yes. Each deal has a number that you can type on the start screen, or you can press Same deal after a game to try it again."
+    },
     {
       "question": "Is Pyramid Solitaire free to play?",
       "answer": "Yes. It is free and runs in your browser with no download or sign-up."
